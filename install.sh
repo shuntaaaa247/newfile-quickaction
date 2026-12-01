@@ -13,13 +13,19 @@ NFQ_REF="${NFQ_REF:-main}"
 DONE=0
 # tarball をダウンロードし、展開するディレクトリ。tarball ではなくクローンで走らせる場合はこの変数(パス)は使用されない。
 WORK_DIR=""
-# 実際に編集を施す pbs のパス。一時ファイル上で編集を行い、最後に実際の pbs に反映する
-TMP_PBS=""
+# generate.sh が出す処理の記録を受けるファイル
+TMP_REPORT=""
+# pbs のバックアップの置き場所。中身を書くのは generate.sh
+SNAPSHOT_DIR=""
 # 本スクリプト終了時に、本スクリプトが作成した一時ファイル等を削除する
 cleanup() {
   rc=$?
-  [ -n "$TMP_PBS" ] && rm -f "$TMP_PBS"
+  [ -n "$TMP_REPORT" ] && rm -f "$TMP_REPORT"
   [ -n "$WORK_DIR" ] && rm -rf "$WORK_DIR"
+  # バックアップが書かれないまま終わった場合に、空のディレクトリを残さない
+  if [ -n "$SNAPSHOT_DIR" ] && [ ! -f "$SNAPSHOT_DIR/pbs.plist" ]; then
+    rmdir "$SNAPSHOT_DIR" 2>/dev/null || true
+  fi
   # 最後までスクリプトが走らなかった(DONE=0)時、明示的に終了コードを1にする（bash 3.2 では set -u による終了時に trap が終了コードを 0 にするで、trap文内で直前の終了コードが握り潰されることがあるため）
   [ "$DONE" = 1 ] || rc=1
   exit $rc
@@ -73,8 +79,8 @@ fi
 
 # インストールするスクリプトが実行時に呼ぶコマンドも、ここでまとめて見る。
 # 実行時（右クリック時やテンプレート追加時）に落ちるより、インストール時に落ちたほうが原因が分かる。
-#   install.sh 自身 … plutil / defaults / mktemp
-#   generate.sh    … plutil / defaults / PlistBuddy / pbs / sed(pb_escape) / mktemp / basename / rm
+#   install.sh 自身 … plutil（バックアップの比較）/ mktemp
+#   generate.sh    … plutil / defaults / PlistBuddy / pbs / sed(pb_escape) / mktemp / basename / cp / rm
 #   make-workflow.sh … md5 / uuidgen / plutil / sed
 #   new-file.sh    … cp / chmod / stat / mdls / osascript
 require_commands /usr/bin/plutil /usr/bin/defaults /usr/libexec/PlistBuddy \
@@ -110,33 +116,60 @@ mkdir -p "$PBS_BACKUP_DIR"
 # 日時ディレクトリはゼロ埋め固定長なので、名前順=新しい順になる
 PREV="$(ls -1 "$PBS_BACKUP_DIR" | tail -1)"
 
-# 実際に編集される pbs の設定ファイルを一時ファイルとして作成する（後に本番ファイルに反映する）
-TMP_PBS="$(mktemp "${TMPDIR:-/tmp}/nfq-pbs.XXXXXX")"
-defaults export pbs "$TMP_PBS"
-
-# pbs のバックアップと現在の pbs を比較し、差分があれば新たにバックアップを作成する
-if [ -n "$PREV" ]; then
-  PREV_XML="$(plutil -convert xml1 -o - "$PBS_BACKUP_DIR/$PREV/pbs.plist" 2>/dev/null)" || PREV_XML=""
-else
-  PREV_XML=""
-fi
-CURR_XML="$(plutil -convert xml1 -o - "$TMP_PBS")"
-
-if [ -n "$CURR_XML" ] && [ "$PREV_XML" = "$CURR_XML" ]; then
-  echo "pbs は前回のバックアップ ($PREV) から変化していないため、pbsのバックアップ作成をスキップしました。"
-else
-  # フォルダの命名規則は変更しない。変更すると上のPREVが最新のバックアップフォルダである保証がなくなる。
-  SNAPSHOT_DIR="$PBS_BACKUP_DIR/$(date "+%Y-%m-%d_%H%M%S")"
-  mkdir -p "$SNAPSHOT_DIR"
-  cp "$TMP_PBS" "$SNAPSHOT_DIR/pbs.plist"
-  echo "pbs 変更前に既存pbsのバックアップを $SNAPSHOT_DIR/pbs.plist に保存しました。"
-fi
+# バックアップの置き場所を先に作り、書き換え前の pbs は generate.sh に写してもらう。
+# 自分で export しないのは、generate.sh も作業用に export するため、2回に分けると
+# その間に他のプロセスが pbs を書いた場合にバックアップと書き換えの元がずれるから。
+# フォルダの命名規則は変更しない。変更すると上の PREV が最新のバックアップである保証がなくなる。
+SNAPSHOT_DIR="$PBS_BACKUP_DIR/$(date "+%Y-%m-%d_%H%M%S")"
+mkdir -p "$SNAPSHOT_DIR"
 
 # .workflow の生成と pbs への登録は generate.sh に任せる。
 # LaunchAgent の WatchPaths からも同じスクリプトを呼ぶので、ここには実装を置かない。
 # テンプレートが1つ失敗しても置き場所の案内は出したいので、終了コードを受け取って最後に返す
+TMP_REPORT="$(mktemp "${TMPDIR:-/tmp}/nfq-report.XXXXXX")"
 GEN_RC=0
-"$BIN_DIR/generate.sh" || GEN_RC=$?
+NFQ_PBS_PRESNAPSHOT="$SNAPSHOT_DIR/pbs.plist" "$BIN_DIR/generate.sh" > "$TMP_REPORT" || GEN_RC=$?
+
+# 直近のバックアップと中身が同じなら、今作ったものは捨てる
+if [ -f "$SNAPSHOT_DIR/pbs.plist" ]; then
+  if [ -n "$PREV" ]; then
+    PREV_XML="$(plutil -convert xml1 -o - "$PBS_BACKUP_DIR/$PREV/pbs.plist" 2>/dev/null)" || PREV_XML=""
+  else
+    PREV_XML=""
+  fi
+  CURR_XML="$(plutil -convert xml1 -o - "$SNAPSHOT_DIR/pbs.plist" 2>/dev/null)" || CURR_XML=""
+
+  if [ -n "$CURR_XML" ] && [ "$PREV_XML" = "$CURR_XML" ]; then
+    rm -f "$SNAPSHOT_DIR/pbs.plist"
+    rmdir "$SNAPSHOT_DIR"
+    echo "pbs は前回のバックアップ ($PREV) から変化していないため、pbsのバックアップ作成をスキップしました。"
+  else
+    echo "pbs 変更前に既存pbsのバックアップを $SNAPSHOT_DIR/pbs.plist に保存しました。"
+  fi
+fi
+
+# generate.sh の記録を読む。レコードは NUL 区切りなのでコマンド置換では受け取れない
+# （$( ) は NUL を落とす）。パイプで渡すとサブシェルになって配列が親に残らないため、ファイルから読む
+created=()
+removed=()
+failed=()
+while IFS= read -r -d '' rec; do
+  case "${rec%%$'\t'*}" in
+    created) created+=("${rec#*$'\t'}") ;;
+    removed) removed+=("${rec#*$'\t'}") ;;
+    failed)  failed+=("${rec#*$'\t'}") ;;
+  esac
+done < "$TMP_REPORT"
+
+if [ "$GEN_RC" = 2 ]; then
+  echo "エラー: .workflow は作成しましたが、pbs への反映を中止したため項目は増えていません。" >&2
+  echo "       install.sh をもう一度実行してください。" >&2
+fi
+
+echo "Finder で右クリック →「クイックアクション」に、次の項目を追加しました:"
+for c in ${created[@]+"${created[@]}"}; do
+  echo "  - $c"
+done
 
 cat << EOS
 
@@ -147,5 +180,17 @@ macOS $(sw_vers -productVersion) で実行しました（検証済み: 26.6.2 / 
 おかしな挙動があれば、Issue にこの出力全体を貼ってください。
 EOS
 
+if [ ${#removed[@]} -gt 0 ]; then
+  echo "次の古い項目を削除しました:"
+  printf '  - %s\n' "${removed[@]}"
+fi
+
 DONE=1
-exit "$GEN_RC"
+if [ ${#failed[@]} -gt 0 ]; then
+  echo >&2
+  echo "次のテンプレートは追加できませんでした:" >&2
+  printf '  - %s\n' "${failed[@]}" >&2
+fi
+# generate.sh の 1(一部失敗) / 2(反映を中止) / 4(置き場所が無い) は、利用者から見ると
+# どれも「失敗」の1つなので終了コードは 1 に畳む
+[ "$GEN_RC" = 0 ] || exit 1

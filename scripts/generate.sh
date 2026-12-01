@@ -28,9 +28,25 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# テンプレートの置き場所が無いときは、掃除もせず何もしないで終わる。
+# 一時的に見えないだけの状態で走ると、既存のバンドル全部を孤児と判定して消してしまうため
+if [ ! -d "$TEMPLATES_DIR" ]; then
+  echo "エラー: テンプレートの置き場所が見つかりません: $TEMPLATES_DIR" >&2
+  DONE=1
+  exit 4
+fi
+
 # 実際に編集される pbs の設定ファイルを一時ファイルとして作成する（後に本番ファイルに反映する）
 TMP_PBS="$(/usr/bin/mktemp "${TMPDIR:-/tmp}/nfq-pbs.XXXXXX")"
 /usr/bin/defaults export pbs "$TMP_PBS"
+
+# 呼び出し元がバックアップを取りたいときは、書き換える前の pbs をここに写す。
+# 呼び出し元に自分で export させないのは、export が2回になると、その間に他のプロセスが
+# pbs を書いた場合にバックアップの中身と書き換えの元がずれるため。
+# LaunchAgent から呼ばれるときはこの変数を渡さないので、バックアップは増えない
+if [ -n "${NFQ_PBS_PRESNAPSHOT:-}" ]; then
+  /bin/cp "$TMP_PBS" "$NFQ_PBS_PRESNAPSHOT"
+fi
 
 failed=()
 created=()
@@ -51,13 +67,16 @@ for template in "$TEMPLATES_DIR"/*; do
 
   KEY="$(pbs_key "$BUNDLEID" "$NAME")"
   PB_KEY="$(pb_escape "$KEY")"
+  # PlistBuddy はキーパスが壊れたときの Parse Error を stdout に出すので、stdout を stderr に回す。
+  # stdout は記録専用なので、ここに雑音が混ざると install.sh 側のパースが壊れる。
+  # 2>/dev/null が捨てるのは「そのキーは無い」という無害なエラーだけ
   /usr/libexec/PlistBuddy \
     -c "Delete :NSServicesStatus:\"$PB_KEY\"" \
     -c "Add :NSServicesStatus:\"$PB_KEY\":presentation_modes:ContextMenu bool true" \
     -c "Add :NSServicesStatus:\"$PB_KEY\":presentation_modes:FinderPreview bool true" \
     -c "Add :NSServicesStatus:\"$PB_KEY\":presentation_modes:ServicesMenu bool true" \
     -c "Add :NSServicesStatus:\"$PB_KEY\":presentation_modes:TouchBar bool false" \
-    "$TMP_PBS" 2>/dev/null || true
+    "$TMP_PBS" >&2 2>/dev/null || true
 
   # 検証は PlistBuddy ではなく plutil で行う。同じパーサで読み戻すと、書き込み側の
   # 引用符の取りこぼしを読み戻し側も同じように間違えるため、キーが壊れていても一致してしまう。
@@ -94,33 +113,37 @@ for w in "$SERVICES_DIR"/*.workflow; do
   else
     name=""
   fi
-  /usr/libexec/PlistBuddy -c "Delete :NSServicesStatus:\"$(pb_escape "$(pbs_key "$id" "$name")")\"" "$TMP_PBS" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :NSServicesStatus:\"$(pb_escape "$(pbs_key "$id" "$name")")\"" "$TMP_PBS" >&2 2>/dev/null || true
   /bin/rm -rf "$w"
   removed_workflow+=("$(/usr/bin/basename "$w")")
 done
 
-# pbs のフォーマットをチェックし、問題がなければ本番の pbs に反映する
-if ! /usr/bin/plutil -lint -s "$TMP_PBS"; then
+# pbs のフォーマットをチェックし、問題がなければ本番の pbs に反映する。
+# lint の結果も stdout に出るので stderr に回す（stdout は記録専用）
+if ! /usr/bin/plutil -lint -s "$TMP_PBS" >&2; then
   echo "エラー: 書き換えた pbs が壊れています。反映を中止しました（変更なし）。" >&2
-  exit 1
+  DONE=1
+  exit 2
 fi
-/usr/bin/defaults import pbs "$TMP_PBS"
-/System/Library/CoreServices/pbs -flush
+/usr/bin/defaults import pbs "$TMP_PBS" >&2
+/System/Library/CoreServices/pbs -flush >&2
 
-echo "Finder で右クリック →「クイックアクション」に、次の項目を追加しました:"
+# 処理の記録を stdout に出す。利用者向けの文章は install.sh が組み立てる。
+# ここで文章を出さないのは、launchd から呼ばれたときに読む相手がいないため。
+#
+# 1レコードは「タグ + タブ + 名前 + NUL」。NUL で区切るのは、macOS のファイル名には
+# 改行もタブも入れられるため。タグは最初のタブまでなので、名前側にタブが入っても壊れない
 for c in ${created[@]+"${created[@]}"}; do
-  echo "  - $c"
+  printf 'created\t%s\0' "$c"
 done
-
-if [ ${#removed_workflow[@]} -gt 0 ]; then
-  echo "次の古い項目を削除しました:"
-  printf '  - %s\n' "${removed_workflow[@]}"
-fi
+for r in ${removed_workflow[@]+"${removed_workflow[@]}"}; do
+  printf 'removed\t%s\0' "$r"
+done
+for f in ${failed[@]+"${failed[@]}"}; do
+  printf 'failed\t%s\0' "$f"
+done
 
 DONE=1
 if [ ${#failed[@]} -gt 0 ]; then
-  echo >&2
-  echo "次のテンプレートは追加できませんでした:" >&2
-  printf '  - %s\n' "${failed[@]}" >&2
   exit 1
 fi
