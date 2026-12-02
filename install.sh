@@ -80,12 +80,14 @@ fi
 # インストールするスクリプトが実行時に呼ぶコマンドも、ここでまとめて見る。
 # 実行時（右クリック時やテンプレート追加時）に落ちるより、インストール時に落ちたほうが原因が分かる。
 #   install.sh 自身 … plutil（バックアップの比較）/ mktemp
-#   generate.sh    … plutil / defaults / PlistBuddy / pbs / sed(pb_escape) / mktemp / basename / cp / rm
+#   generate.sh    … plutil / defaults / PlistBuddy / pbs / sed(pb_escape) / mktemp / basename /
+#                    cp / rm / mkdir / mv / cat / sleep（後ろの4つはロックの取得と解放に使う）
 #   make-workflow.sh … md5 / uuidgen / plutil / sed
 #   new-file.sh    … cp / chmod / stat / mdls / osascript
 require_commands /usr/bin/plutil /usr/bin/defaults /usr/libexec/PlistBuddy \
                  /usr/bin/sed /System/Library/CoreServices/pbs \
-                 /usr/bin/mktemp /usr/bin/basename /bin/rm \
+                 /usr/bin/mktemp /usr/bin/basename \
+                 /bin/mkdir /bin/mv /bin/cat /bin/sleep /bin/rm \
                  /sbin/md5 /usr/bin/uuidgen \
                  /bin/cp /bin/chmod /usr/bin/stat /usr/bin/mdls /usr/bin/osascript
 
@@ -192,5 +194,5 @@ if [ ${#failed[@]} -gt 0 ]; then
   printf '  - %s\n' "${failed[@]}" >&2
 fi
 # generate.sh の 1(一部失敗) / 2(反映を中止) / 4(置き場所が無い) は、利用者から見ると
-# どれも「失敗」の1つなので終了コードは 1 に畳む
+# どれも失敗なので、終了コードは 1 にまとめて返す
 [ "$GEN_RC" = 0 ] || exit 1
