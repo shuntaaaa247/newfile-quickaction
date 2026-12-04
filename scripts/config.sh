@@ -8,3 +8,6 @@ SERVICES_DIR="$HOME/Library/Services"
 UNINSTALL_NOTE="UNINSTALLED.txt"
 LAUNCH_AGENT_LABEL="$BUNDLE_PREFIX.watcher"
 LAUNCH_AGENT_PLIST="$HOME/Library/LaunchAgents/$LAUNCH_AGENT_LABEL.plist"
+# generate.sh の多重起動を防ぐロック。mkdir の原子性を使うのでファイルではなくディレクトリ。
+# bin/ の下に置くのは、uninstall.sh が bin/ ごと消すときに一緒に片付くため
+GENERATE_LOCK_DIR="$BIN_DIR/.generate.lock"
