@@ -79,15 +79,17 @@ fi
 
 # インストールするスクリプトが実行時に呼ぶコマンドも、ここでまとめて見る。
 # 実行時（右クリック時やテンプレート追加時）に落ちるより、インストール時に落ちたほうが原因が分かる。
-#   install.sh 自身 … plutil（バックアップの比較）/ mktemp
+#   install.sh 自身 … plutil（バックアップの比較）/ mktemp / launchctl（監視の登録）
 #   generate.sh    … plutil / defaults / PlistBuddy / pbs / sed(pb_escape) / mktemp / basename /
 #                    cp / rm / mkdir / mv / cat / sleep（後ろの4つはロックの取得と解放に使う）
 #   make-workflow.sh … md5 / uuidgen / plutil / sed
+#   make-launch-agent.sh … plutil（値入れと lint）/ mktemp / dirname / mkdir / cat / chmod / mv / rm
 #   new-file.sh    … cp / chmod / stat / mdls / osascript
 require_commands /usr/bin/plutil /usr/bin/defaults /usr/libexec/PlistBuddy \
                  /usr/bin/sed /System/Library/CoreServices/pbs \
                  /usr/bin/mktemp /usr/bin/basename \
                  /bin/mkdir /bin/mv /bin/cat /bin/sleep /bin/rm \
+                 /bin/launchctl /usr/bin/dirname \
                  /sbin/md5 /usr/bin/uuidgen \
                  /bin/cp /bin/chmod /usr/bin/stat /usr/bin/mdls /usr/bin/osascript
 
@@ -150,6 +152,26 @@ if [ -f "$SNAPSHOT_DIR/pbs.plist" ]; then
   fi
 fi
 
+# テンプレートフォルダの監視を launchd に登録する。
+# 生成物(bin/ と Templates/)を置き終えた後に監視を始める。uninstall.sh が
+# 「監視を止めてから生成物を消す」のと逆順にして、監視が指す先が常に実在する形を保つ。
+# ここまで来ていれば generate.sh は走り終わってロックも解放されているので、
+# 登録直後に監視が発火しても衝突しない
+WATCHER_OK=0
+BOOT_ERR=""
+if "$REP_DIR/scripts/make-launch-agent.sh" "$LAUNCH_AGENT_PLIST"; then
+  # ラベルが空のまま渡すと gui/<UID>/ になり、これは「このユーザーの GUI ドメイン全体」を
+  # 指す。ドメインごと bootout するとログアウト相当になるので、空なら必ず止める。
+  # 既に登録されている状態で bootstrap すると失敗するため、毎回 bootout してから入れ直す
+  # (未登録のときの bootout は失敗するので || true で流す)
+  launchctl bootout "gui/$UID/${LAUNCH_AGENT_LABEL:?LAUNCH_AGENT_LABEL is not set}" 2>/dev/null || true
+  # 失敗の理由を利用者に見せたいので出力を捕まえる。
+  # if の条件部に置くのは、素で書くと set -e で install.sh ごと落ちるため
+  if BOOT_ERR="$(launchctl bootstrap "gui/$UID" "$LAUNCH_AGENT_PLIST" 2>&1)"; then
+    WATCHER_OK=1
+  fi
+fi
+
 # generate.sh の記録を読む。レコードは NUL 区切りなのでコマンド置換では受け取れない
 # （$( ) は NUL を落とす）。パイプで渡すとサブシェルになって配列が親に残らないため、ファイルから読む
 created=()
@@ -173,13 +195,32 @@ for c in ${created[@]+"${created[@]}"}; do
   echo "  - $c"
 done
 
+# 置き場所の案内は、監視が効いているかで変える。
+# 効いていないときに「数秒で増えます」と書くと、増えないものを待たせることになる
+if [ "$WATCHER_OK" = 1 ]; then
+  WATCH_NOTE="ここにファイルを置くと、数秒でメニューの項目が増えます"
+else
+  WATCH_NOTE="ここにファイルを置いてから install.sh を再実行すると、メニューの項目が増えます"
+fi
+
 cat << EOS
 
-テンプレートの置き場所: ${TEMPLATES_DIR}（ここにファイルを置いてから install.sh を再実行すると、フォルダ内でファイルを作成できます）
+テンプレートの置き場所: ${TEMPLATES_DIR}（${WATCH_NOTE}）
 
 macOS $(sw_vers -productVersion) で実行しました（検証済み: 26.6.2 / 12.6.1）。
 おかしな挙動があれば、Issue にこの出力全体を貼ってください。
 EOS
+
+if [ "$WATCHER_OK" != 1 ]; then
+  echo >&2
+  echo "警告: テンプレートフォルダの自動監視を登録できませんでした。" >&2
+  echo "      クイックアクションの項目は追加されています(上記のとおり)。" >&2
+  echo "      テンプレートを足したときは install.sh をもう一度実行してください。" >&2
+  if [ -n "$BOOT_ERR" ]; then
+    echo "      launchctl の出力: $BOOT_ERR" >&2
+  fi
+  echo "      設定ファイルは残してあります: $LAUNCH_AGENT_PLIST" >&2
+fi
 
 if [ ${#removed[@]} -gt 0 ]; then
   echo "次の古い項目を削除しました:"
