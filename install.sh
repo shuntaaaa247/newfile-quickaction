@@ -112,8 +112,12 @@ fi
 # 本ツールの実行に必要なファイル群をユーザー環境に保存する
 # 実行に必要なサブのスクリプトをユーザーの環境に保存する（テンプレート追加時にクイックアクションの設定を自動で再設定するスクリプト）
 mkdir -p "$BIN_DIR"
+# make-launch-agent.sh は install.sh からしか呼ばないが、インストール後のツリーが
+# リポジトリ無しで完結するように入れておく。plist を作り直すのに使える
+# (ただし監視の登録 launchctl bootstrap は install.sh 側にあるので、これ単体では監視は始まらない)
 cp -p "$REP_DIR/scripts/generate.sh" "$REP_DIR/scripts/make-workflow.sh" "$REP_DIR/scripts/config.sh" \
-      "$REP_DIR/scripts/pbs-key.sh" "$REP_DIR/scripts/new-file.sh" "$BIN_DIR/"
+      "$REP_DIR/scripts/pbs-key.sh" "$REP_DIR/scripts/new-file.sh" \
+      "$REP_DIR/scripts/make-launch-agent.sh" "$BIN_DIR/"
 # 本ツールの実行前の pbs 設定をバックアップとして保存する（実際の保存処理は後述）
 mkdir -p "$PBS_BACKUP_DIR"
 # 直近のバックアップ（比較用）。1つも無ければ空
@@ -155,11 +159,14 @@ fi
 # テンプレートフォルダの監視を launchd に登録する。
 # 生成物(bin/ と Templates/)を置き終えた後に監視を始める。uninstall.sh が
 # 「監視を止めてから生成物を消す」のと逆順にして、監視が指す先が常に実在する形を保つ。
-# ここまで来ていれば generate.sh は走り終わってロックも解放されているので、
-# 登録直後に監視が発火しても衝突しない
+# bootstrap した直後に launchd が1回発火することがある。そのとき別の generate.sh が
+# 走っていると、ロック(bin/.generate.lock)を取り合って、取れなかった側は最長30秒
+# 待った後に終了コード 3 で諦める。これが「衝突」。
+# 上の generate.sh は同期で呼んでいるのでここに来た時点で終了済みで、ロックも解放
+# されている。だから発火しても取り合いにならない。この2つの順序は入れ替えられない
 WATCHER_OK=0
 BOOT_ERR=""
-if "$REP_DIR/scripts/make-launch-agent.sh" "$LAUNCH_AGENT_PLIST"; then
+if "$BIN_DIR/make-launch-agent.sh" "$LAUNCH_AGENT_PLIST"; then
   # ラベルが空のまま渡すと gui/<UID>/ になり、これは「このユーザーの GUI ドメイン全体」を
   # 指す。ドメインごと bootout するとログアウト相当になるので、空なら必ず止める。
   # 既に登録されている状態で bootstrap すると失敗するため、毎回 bootout してから入れ直す

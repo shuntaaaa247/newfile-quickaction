@@ -290,6 +290,22 @@ esac
 got="$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$AGENT_PLIST" 2>/dev/null || true)"
 [ -x "$got" ] && judge 0 "ProgramArguments が指す generate.sh が実在して実行可能（置く順序が正しい）" || judge 1 "ProgramArguments が指す generate.sh が実在して実行可能" "$(hide_home "$got")"
 
+# bin/ に入るスクリプト。install.sh が終わった後に呼ばれるものと、plist を作り直すための1本
+BIN1="$H1/Library/Application Support/newfile-quickaction/bin"
+for f in generate.sh make-workflow.sh config.sh pbs-key.sh new-file.sh make-launch-agent.sh; do
+  [ -f "$BIN1/$f" ] && judge 0 "bin/ に $f がある" || judge 1 "bin/ に $f がある" "無い"
+done
+[ -x "$BIN1/make-launch-agent.sh" ] && judge 0 "bin/make-launch-agent.sh に実行権限がある（cp -p で引き継がれる）" || judge 1 "bin/make-launch-agent.sh に実行権限がある" "無い"
+
+# bin/ のコピーが単体で動くか。install.sh はこのコピーを呼ぶので、動かなければ監視が登録できない
+if HOME="$H1" "$BIN1/make-launch-agent.sh" "$SANDBOX/standalone.plist" 2>"$SANDBOX/sa-err.txt"; then
+  judge 0 "bin/ のコピーを単体で実行できる（config.sh が隣にあるので自立している）"
+  /usr/bin/cmp -s "$SANDBOX/standalone.plist" "$AGENT_PLIST" && judge 0 "単体で作った plist が install.sh が作ったものと同一" || judge 1 "単体で作った plist が install.sh が作ったものと同一" "違う"
+else
+  judge 1 "bin/ のコピーを単体で実行できる" "$(hide_home "$(/bin/cat "$SANDBOX/sa-err.txt")")"
+  judge 1 "単体で作った plist が install.sh が作ったものと同一" "作れなかった"
+fi
+
 # 呼び出しの順序
 n_launchctl="$(/usr/bin/grep -c '^launchctl	' "$CALLS" || true)"
 [ "$n_launchctl" = 2 ] && judge 0 "launchctl の呼び出しがちょうど2回" || judge 1 "launchctl の呼び出しがちょうど2回" "$n_launchctl"
@@ -415,6 +431,7 @@ case "$boot" in
   *) judge 1 "install が登録したラベルと同じラベルで bootout する" "$(hide_home "$boot")" ;;
 esac
 [ ! -f "$H6/Library/LaunchAgents/$REAL_LABEL.plist" ] && judge 0 "plist が消えている" || judge 1 "plist が消えている" "残っている"
+[ ! -e "$H6/Library/Application Support/newfile-quickaction/bin/make-launch-agent.sh" ] && judge 0 "bin/make-launch-agent.sh も消えている（bin/ ごと消すので残骸にならない）" || judge 1 "bin/make-launch-agent.sh も消えている" "残っている"
 printf '\n  --- install → uninstall → install\n'
 rc="$(run_install "$H6")"
 [ "$rc" = 0 ] && judge 0 "再インストールが終了コード 0" || judge 1 "再インストールが終了コード 0" "$rc"
