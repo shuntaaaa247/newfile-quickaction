@@ -183,6 +183,7 @@ check_name 'back\slash.txt'  "バックスラッシュを含む"
 check_name "A&B<C>D.txt"     "XMLの特殊文字を含む"
 check_name "日本語ノート.md"  "日本語"
 check_name "sp ace  double.txt" "連続した空白"
+check_name "a.b.txt"         "名前の途中のドット（先頭でなければ通る）"
 
 # IDの材料は「ファイル名そのもの」なので、拡張子だけが違う2つは別IDになるはず。
 # 材料から拡張子を落とす作りに戻すと、New Note.txt と New Note.md が同じIDになり、
@@ -271,6 +272,52 @@ check_key "it's a note.txt"
 check_key 'say "hi".txt'
 check_key 'back\slash.txt'
 check_key "日本語ノート.md"
+
+#############################################################
+# 群3: 受け付けない名前
+#   make-workflow.sh が止まること、残骸を作らないこと、理由が出ることを見る。
+#   ドット始まりを止める理由は「作ると消せなくなる」ため: uninstall.sh と install.sh の
+#   孤児掃除はどちらも "$SERVICES_DIR"/*.workflow で走査するので、.gitignore.workflow は
+#   一覧に出てこず、アンインストールしても残る。
+#   generate.sh の走査は "$TEMPLATES_DIR"/* なので通常ここには届かないが、それは bash の
+#   * が既定でドットファイルに当たらないという一点に頼っている。走査を find に替える、
+#   dotglob を有効にする、手で呼ぶ、のいずれでも届くようになる
+#############################################################
+# $1=名前 $2=ケースの説明 $3=stderr に含まれるべき語
+check_rejected() {
+  local name="$1"
+  local label="$2"
+  local expect="$3"
+  printf '\n  --- %s : [%s]\n' "$label" "$name"
+
+  # ドット始まりのバンドルも数えたいので -a を付ける
+  local before after out rc
+  before="$(/bin/ls -1a "$SERVICES" | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+  out="$("$SCRIPTS_DIR/make-workflow.sh" "$name" "$SERVICES" 2>&1)"
+  rc=$?
+
+  if [ "$rc" != 0 ]; then judge 0 "終了コードが 0 でない（rc=${rc}）"
+  else judge 1 "終了コードが 0 でない" "0 で終わった"; fi
+
+  case "$out" in
+    *"$expect"*) judge 0 "理由が読める（${expect}）" ;;
+    *) judge 1 "理由が読める（${expect}）" "$out" ;;
+  esac
+
+  if [ ! -e "$SERVICES/$name.workflow" ]; then judge 0 "バンドルが作られていない"
+  else judge 1 "バンドルが作られていない" "$name.workflow がある"; fi
+
+  after="$(/bin/ls -1a "$SERVICES" | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+  if [ "$before" = "$after" ]; then judge 0 "出力先の中身が増えていない（別名の残骸も無い）"
+  else judge 1 "出力先の中身が増えていない" "$before -> $after"; fi
+}
+
+echo ""
+echo "##### 群3: 受け付けない名前"
+check_rejected ".gitignore"   "ドット始まり（非対応と決めた形）"   "ドットで始まる名前は使えません"
+check_rejected ".DS_Store"    "ドット始まり（Finder が作る）"      "ドットで始まる名前は使えません"
+check_rejected ".env.example" "ドット始まり（ドットが2つ）"        "ドットで始まる名前は使えません"
+check_rejected "a/b.txt"      "スラッシュを含む（既存のガード）"   "名前に / は使えません"
 
 #############################################################
 # 結果

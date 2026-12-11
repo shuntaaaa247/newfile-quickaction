@@ -6,6 +6,13 @@ OUTDIR="${2:?使い方: make-workflow.sh <メニュー名> <出力先ディレ�
 
 case "$NAME" in
   */*|"") echo "エラー: 名前に / は使えません: $NAME" >&2; exit 1 ;;
+  # ドット始まりのテンプレートは非対応。generate.sh の走査が "$TEMPLATES_DIR"/* なので
+  # 通常はここに届かないが、それは bash の * が既定でドットファイルに当たらないという
+  # 一点に頼っている。ここで止めるのは、作ってしまうと消せない残骸になるため:
+  # uninstall.sh と install.sh の孤児掃除はどちらも "$SERVICES_DIR"/*.workflow で走査するので、
+  # .gitignore.workflow のようなバンドルは一覧に出てこず、アンインストールしても残る。
+  # 対応に戻すときは、バンドル名のスラッグ化と掃除側の走査を直してからこの行を消す
+  .*) echo "エラー: ドットで始まる名前は使えません: $NAME" >&2; exit 1 ;;
 esac
 
 BUNDLE="$OUTDIR/$NAME.workflow"
