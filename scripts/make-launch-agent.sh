@@ -80,6 +80,8 @@ TMP_PLIST="$(/usr/bin/mktemp "$PLIST_DIR/.nfq-agent.XXXXXX")"
 	<array/>
 	<key>WatchPaths</key>
 	<array/>
+	<key>StandardErrorPath</key>
+	<string>PLACEHOLDER-ERRLOG</string>
 </dict>
 </plist>
 PLIST_TEMPLATE
@@ -95,6 +97,12 @@ PLIST_TEMPLATE
 # 監視するのはテンプレートの置き場所だけ。bin/ を入れると、generate.sh 自身が作る
 # ロックのディレクトリで自己発火して回り続ける
 /usr/bin/plutil -insert WatchPaths -string "$TEMPLATES_DIR" -append "$TMP_PLIST"
+# 失敗したときだけ理由が残るログ。VM で測ったところ、正常に発火したときの stderr は 0 バイト
+# だった(lint は成功時に無言で、defaults import と pbs -flush も無言)。launchd はログの
+# ローテーションをしないが、正常時に増えないので溜まり続けない。
+# stdout は受けない。生成器の stdout は install.sh が読むための記録で、launchd 経由では読む
+# 相手がおらず、実測で1回の発火あたり約270バイト溜まるだけだった
+/usr/bin/plutil -replace StandardErrorPath -string "$WATCHER_LOG" "$TMP_PLIST"
 
 # 置換漏れの自己検査。grep を増やさずシェルの case で見る。
 # 置換に失敗したまま置くと、次のログインで launchd が読んで

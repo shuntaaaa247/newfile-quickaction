@@ -146,10 +146,25 @@ got="$(extract WatchPaths.0 "$OUT")"
 [ "$got" != "$APP_SUPPORT" ] && judge 0 "WatchPaths.0 が親フォルダでない（余計な発火を招かない）" || judge 1 "WatchPaths.0 が親フォルダでない" "$(hide_home "$got")"
 absent WatchPaths.1 "$OUT" && judge 0 "WatchPaths がちょうど1要素" || judge 1 "WatchPaths がちょうど1要素" "2要素以上ある"
 
+printf '\n  --- StandardErrorPath（失敗したときだけ行が増えるログ）\n'
+got="$(extract StandardErrorPath "$OUT")"
+[ "$got" = "$WATCHER_LOG" ] && judge 0 "StandardErrorPath が config.sh の WATCHER_LOG と一致" || judge 1 "StandardErrorPath が config.sh の WATCHER_LOG と一致" "$(hide_home "$got")"
+case "$got" in
+  "$BIN_DIR"/*) judge 0 "ログが bin/ の下にある（uninstall が bin/ ごと消すので残骸にならない）" ;;
+  *) judge 1 "ログが bin/ の下にある" "$(hide_home "$got")" ;;
+esac
+# ここに置くと、ログを書くこと自体が次の発火を招いて止まらなくなる
+case "$got" in
+  "$TEMPLATES_DIR"/*) judge 1 "ログが監視対象の下にない（書き込みが自己発火を招かない）" "$(hide_home "$got")" ;;
+  *) judge 0 "ログが監視対象の下にない（書き込みが自己発火を招かない）" ;;
+esac
+
 printf '\n  --- 入れないと決めたキー\n'
 keycount="$(/usr/bin/plutil -p "$OUT" | /usr/bin/grep -c '^  "')"
-[ "$keycount" = 3 ] && judge 0 "トップレベルのキーが3つだけ" || judge 1 "トップレベルのキーが3つだけ" "$keycount"
-for k in RunAtLoad ThrottleInterval EnvironmentVariables KeepAlive Disabled StandardOutPath StandardErrorPath; do
+[ "$keycount" = 4 ] && judge 0 "トップレベルのキーが4つだけ" || judge 1 "トップレベルのキーが4つだけ" "$keycount"
+# StandardOutPath は入れない（生成器の stdout は install.sh が読むための記録で、
+# launchd 経由では読む相手がいない）
+for k in RunAtLoad ThrottleInterval EnvironmentVariables KeepAlive Disabled StandardOutPath; do
   absent "$k" "$OUT" && judge 0 "$k が入っていない" || judge 1 "$k が入っていない" "$(extract "$k" "$OUT")"
 done
 
