@@ -336,6 +336,36 @@ else
 fi
 [ ! -s "$SANDBOX/err.txt" ] && judge 0 "正常時は stderr に何も出ない" || judge 1 "正常時は stderr に何も出ない" "$(hide_home "$(/bin/cat "$SANDBOX/err.txt")")"
 
+printf '\n  --- ドット始まりのテンプレートは登録されない（generate.sh の走査）\n'
+# ここが段階0（stage0-naming.sh）では測れない部分。あちらは make-workflow.sh に名前を
+# 1つ渡す形なので、走査そのものを通らない。install.sh から generate.sh を走らせて確かめる
+DOT_H="$SANDBOX/home-dot"
+DOT_TPL="$DOT_H/Library/Application Support/newfile-quickaction/Templates"
+/bin/mkdir -p "$DOT_TPL"
+# install.sh は初期テンプレートを「その名前が無ければ置く」ので、先に作っておいても邪魔しない
+printf 'x\n' > "$DOT_TPL/.gitignore"
+printf 'x\n' > "$DOT_TPL/.DS_Store"
+rc="$(run_install "$DOT_H")"
+[ "$rc" = 0 ] && judge 0 "ドット始まりがあっても install.sh は終了コード 0" || judge 1 "ドット始まりがあっても install.sh は終了コード 0" "$rc  stderr=$(hide_home "$(/bin/cat "$SANDBOX/err.txt")")"
+
+DOT_SRV="$DOT_H/Library/Services"
+for f in .gitignore .DS_Store; do
+  [ ! -e "$DOT_SRV/$f.workflow" ] && judge 0 "$f のバンドルが作られていない" || judge 1 "$f のバンドルが作られていない" "ある"
+done
+# 走査が走ったこと自体の確認。これが無いと「何も登録されていないから通った」になりうる
+[ -d "$DOT_SRV/New Markdown.md.workflow" ] && judge 0 "通常のテンプレートは登録されている（検査が空振りでない）" || judge 1 "通常のテンプレートは登録されている" "$(/bin/ls -1a "$DOT_SRV" 2>/dev/null | /usr/bin/tr '\n' ' ')"
+# -a を付けるのは、ドット始まりのバンドルができていたら数に出すため
+n_bundles="$(/bin/ls -1ad "$DOT_SRV"/*.workflow "$DOT_SRV"/.*.workflow 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+[ "$n_bundles" = 2 ] && judge 0 "バンドルは初期テンプレートの2つだけ" || judge 1 "バンドルは初期テンプレートの2つだけ" "$n_bundles 個"
+# pbs にもキーが増えていないこと。ドット始まりのキーが残ると uninstall で消えない
+if /usr/bin/grep -q 'gitignore\|DS_Store' "$FAKE_PBS"; then
+  judge 1 "pbs にドット始まりのキーが無い" "$(/usr/bin/grep -o '[^<>]*\(gitignore\|DS_Store\)[^<>]*' "$FAKE_PBS" | head -2 | /usr/bin/tr '\n' ' ')"
+else
+  judge 0 "pbs にドット始まりのキーが無い"
+fi
+# テンプレート自体は消されない（走査が無視するだけで、掃除の対象にはしない）
+[ -f "$DOT_TPL/.gitignore" ] && judge 0 "ドット始まりのテンプレートは消されない（無視するだけ）" || judge 1 "ドット始まりのテンプレートは消されない" "消えた"
+
 printf '\n  --- 2回目の実行（冪等性）\n'
 /bin/cp "$AGENT_PLIST" "$SANDBOX/agent-first.plist"
 rc="$(run_install "$H1")"
