@@ -11,3 +11,7 @@ LAUNCH_AGENT_PLIST="$HOME/Library/LaunchAgents/$LAUNCH_AGENT_LABEL.plist"
 # generate.sh の多重起動を防ぐロック。mkdir の原子性を使うのでファイルではなくディレクトリ。
 # bin/ の下に置くのは、uninstall.sh が bin/ ごと消すときに一緒に片付くため
 GENERATE_LOCK_DIR="$BIN_DIR/.generate.lock"
+# 監視ジョブ(LaunchAgent)の stderr を受けるログ。正常時は1バイトも増えず、生成器が失敗した
+# ときだけ理由が1行増える。bin/ の下に置くのは、uninstall.sh が bin/ ごと消すときに一緒に
+# 片付くため。監視対象(Templates)の下に置くと、書き込みが次の発火を招いて止まらなくなる
+WATCHER_LOG="$BIN_DIR/watcher.log"
