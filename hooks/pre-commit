@@ -6,11 +6,16 @@ set -uo pipefail
 ME="$(id -un)"          # アカウント名は書き込まない(このファイル自身が晒すため)
 fail=0
 
-check() {  # $1=ラベル  $2=拡張正規表現
+check() {  # $1=ラベル  $2=行の拡張正規表現  $3=ファイル名の拡張正規表現(省略時は全ファイル)
   local hits="" f added
+  local only="${3:-}"
   while IFS= read -r -d '' f; do
+    # ファイル名も正規表現で絞る。case のパターンにしないのは、変数に入れた | が
+    # 区切りとして読まれず、文字列全体が1つのパターンになってしまうため
+    if [ -n "$only" ] && ! printf '%s\n' "$f" | grep -qE "$only"; then continue; fi
     added="$(git diff --cached -U0 -- "$f" | grep '^+' | grep -v '^+++' || true)"
-    added="$(printf '%s\n' "$added" | grep -E "$2" | grep -v 'nfq-allow' || true)"
+    # LC_ALL=C で走らせるのは、バイト単位で見て結果をロケールに左右されないようにするため
+    added="$(printf '%s\n' "$added" | LC_ALL=C grep -E "$2" | grep -v 'nfq-allow' || true)"
     [ -n "$added" ] && hits="$hits$f:"$'\n'"$added"$'\n'
   done < <(git diff --cached --name-only -z --diff-filter=ACM)
   if [ -n "$hits" ]; then
@@ -24,6 +29,18 @@ check "ホームディレクトリの絶対パス(他人の Mac で動かない)
 check "アカウント名" "$ME"
 check "メールアドレス" '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
 check "APIキーらしい長い英数字列" '[A-Za-z0-9_-]{32,}'
+
+# 変数の直後に全角文字を書くと、その文字が変数名に取り込まれる。bash の変数名の判定が
+# ロケール依存で、UTF-8 ロケールでは非 ASCII のバイトを名前の一部として読むため。
+#   set -u のある場所  … unbound variable で落ちる
+#   set -u のない場所  … 値が消えたうえに文字化けしたメッセージが出る
+#   LANG=C の場所      … 正しく動く
+# つまり同じ行が環境によって結果を変える。bash -n は構文として通してしまい、
+# 落ちるのは失敗時のメッセージが多いのでテストでも踏みにくい。だから形で止める。
+# 直し方は変数を波括弧で囲む。半角空白や記号をはさむ形でも落ちない。
+# 検出しないもの: 位置パラメータ($1 など。1文字で確定するので取り込まれない)、
+#   ${...} で囲んだ形、タブや制御文字が続く形
+check "全角文字が続く変数(波括弧で囲む)" '\$[A-Za-z_][A-Za-z0-9_]*[^ -~[:cntrl:]]' '(\.sh$|^hooks/)'
 
 envs="$(git diff --cached --name-only --diff-filter=ACM | grep -E '(^|/)\.env' || true)"
 if [ -n "$envs" ]; then
