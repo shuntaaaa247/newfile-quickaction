@@ -336,6 +336,22 @@ else
 fi
 [ ! -s "$SANDBOX/err.txt" ] && judge 0 "正常時は stderr に何も出ない" || judge 1 "正常時は stderr に何も出ない" "$(hide_home "$(/bin/cat "$SANDBOX/err.txt")")"
 
+printf '\n  --- 同梱する初期テンプレート（install.sh 直後に2つだけ）\n'
+TPL1="$H1/Library/Application Support/newfile-quickaction/Templates"
+# 隠しファイルも数える。install.sh 直後は Finder が関与しないので .DS_Store は作られない前提
+n_tpl="$(/bin/ls -1a "$TPL1" 2>/dev/null | /usr/bin/grep -vc '^\.\{1,2\}$' || true)"
+[ "$n_tpl" = 2 ] && judge 0 "Templates の中身がちょうど2つ" || judge 1 "Templates の中身がちょうど2つ" "${n_tpl}個: $(/bin/ls -1a "$TPL1" 2>/dev/null | /usr/bin/grep -v '^\.\{1,2\}$' | /usr/bin/tr '\n' ' ')"
+for f in "New Text Document.txt" "New Markdown.md"; do
+  [ -f "$TPL1/$f" ] && judge 0 "Templates に $f がある" || judge 1 "Templates に $f がある" "無い"
+done
+# ディレクトリを置かれると generate.sh が黙って無視するので、通常のファイルであることまで見る
+for f in "New Text Document.txt" "New Markdown.md"; do
+  [ -d "$TPL1/$f" ] && judge 1 "$f が通常のファイル" "ディレクトリになっている" || judge 0 "$f が通常のファイル"
+done
+# 同梱側が増えると完了判定が崩れるので、リポジトリの templates/ も数える
+n_repo="$(/bin/ls -1a "$REPO/templates" 2>/dev/null | /usr/bin/grep -vc '^\.\{1,2\}$' || true)"
+[ "$n_repo" = 2 ] && judge 0 "リポジトリの templates/ も2つだけ（同梱が増えていない）" || judge 1 "リポジトリの templates/ も2つだけ" "${n_repo}個"
+
 printf '\n  --- ドット始まりのテンプレートは登録されない（generate.sh の走査）\n'
 # ここが段階0（stage0-naming.sh）では測れない部分。あちらは make-workflow.sh に名前を
 # 1つ渡す形なので、走査そのものを通らない。install.sh から generate.sh を走らせて確かめる
@@ -373,6 +389,16 @@ rc="$(run_install "$H1")"
 /usr/bin/cmp -s "$SANDBOX/agent-first.plist" "$AGENT_PLIST" && judge 0 "plist の内容が変わらない" || judge 1 "plist の内容が変わらない" "変わった"
 n_launchctl="$(/usr/bin/grep -c '^launchctl	' "$CALLS" || true)"
 [ "$n_launchctl" = 2 ] && judge 0 "2回目も bootout と bootstrap の2回（無条件に入れ直す）" || judge 1 "2回目も bootout と bootstrap の2回" "$n_launchctl"
+n_tpl="$(/bin/ls -1a "$TPL1" 2>/dev/null | /usr/bin/grep -vc '^\.\{1,2\}$' || true)"
+[ "$n_tpl" = 2 ] && judge 0 "2回目でもテンプレートは2つのまま（重複して増えない）" || judge 1 "2回目でもテンプレートは2つのまま" "${n_tpl}個"
+
+# 「無ければ置く、あれば触らない」規則。利用者が初期テンプレートを編集しても上書きしない
+printf 'edited by user\n' > "$TPL1/New Markdown.md"
+rc="$(run_install "$H1")"
+[ "$rc" = 0 ] && judge 0 "テンプレートを編集した状態でも終了コード 0" || judge 1 "テンプレートを編集した状態でも終了コード 0" "$rc"
+[ "$(/bin/cat "$TPL1/New Markdown.md")" = "edited by user" ] && judge 0 "編集した初期テンプレートが上書きされない" || judge 1 "編集した初期テンプレートが上書きされない" "中身が戻された"
+n_tpl="$(/bin/ls -1a "$TPL1" 2>/dev/null | /usr/bin/grep -vc '^\.\{1,2\}$' || true)"
+[ "$n_tpl" = 2 ] && judge 0 "編集後も2つのまま（別名で増えない）" || judge 1 "編集後も2つのまま" "${n_tpl}個"
 
 echo ""
 echo "##### 群B: 監視を登録できないとき"
